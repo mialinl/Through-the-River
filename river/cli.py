@@ -175,7 +175,19 @@ def cmd_serve(args: argparse.Namespace) -> None:
     except ImportError:
         sys.exit("MCP 服务要先装依赖：python3 -m pip install -r requirements.txt（需要 Python 3.10 以上）")
     os.environ["RIVER_DATA"] = str(_paths(args).root)
+    if not args.stdio:
+        from . import lamp
+        lamp.start_background(_paths(args))  # 配了 LAMP_URL 就在后台从灯取原文
     serve(stdio=args.stdio, host=args.host, port=args.port)
+
+
+def cmd_lamp(args: argparse.Namespace) -> None:
+    from . import lamp
+    url, token, _ = lamp.config()
+    if not (url and token):
+        sys.exit("先在 .env 里写上 LAMP_URL 和 LAMP_RIVER_TOKEN")
+    if not lamp.pull(_paths(args), url, token):
+        print("灯：没有新的")
 
 
 def cmd_web(args: argparse.Namespace) -> None:
@@ -219,6 +231,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--undo", action="store_true", help="反悔：不丢了（下次导入会回来）")
     s.add_argument("--yes", action="store_true", help="不用再确认")
     s.set_defaults(func=cmd_drop)
+
+    s = sub.add_parser("lamp", help="从灯取一次新的原文进河（serve 的时候会自己在后台取）")
+    s.set_defaults(func=cmd_lamp)
 
     s = sub.add_parser("publish", help="把工作台发布到 windows/ 并更新索引")
     s.set_defaults(func=cmd_publish)

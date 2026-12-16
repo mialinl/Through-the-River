@@ -142,3 +142,9 @@ docker compose up -d --build
 ```bash
 python3 -m unittest discover -s tests
 ```
+
+## 灯 → 河（自动进河）
+
+灯（东京 VPS 上我们自己的前端）每一句都记着谁说的、什么时候说的。在 `.env` 里填上 `LAMP_URL` 和 `LAMP_RIVER_TOKEN`，
+`serve` 起来以后河会每 5 分钟去灯那边取一次新的原文，按会话拼成“灯1、灯2……”窗，直接进河（只发布灯的窗，工作台里别的没发布的改动不碰）。
+Mac 关着的时候不取，开机后从上次取到的地方接着取。手动取一次：`python3 -m river lamp`。

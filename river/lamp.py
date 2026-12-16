@@ -1,0 +1,208 @@
+"""灯 → 河：从灯（东京 VPS 上我们自己的前端）把聊天原文取回来，放进河。
+
+灯那边每一句都记在 chat.jsonl 里（谁说的、什么时候、说了什么、在哪个会话）。河隔一阵去问一次
+“第 N 条以后还有什么”，取回来先原样追加进 data/raw/lamp.jsonl，再按会话拼成窗口，只发布灯的窗口、
+重建索引。Mac 关着的时候不取，开机以后从上次取到的地方接着取，一句都不丢。
+
+  灯的一个会话 = 河里的一窗。灯“原地续接”换了会话号，河里就自然多出一窗。
+  窗口编号是 灯1、灯2……（按开始时间排），名字是“灯 · 开始日期”，都能在工作台里改。
+
+环境变量（写在 .env）：
+  LAMP_URL=https://lamp.你的域名         灯的地址
+  LAMP_RIVER_TOKEN=……                   灯的 .env 里同名的那把钥匙
+  RIVER_LAMP_EVERY=300                  多少秒取一次（serve 的时候在后台取）
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import urllib.request
+from datetime import datetime, timezone
+from typing import Optional
+
+from . import index, store, workbench
+
+SOURCE = "lamp"
+
+
+def _iso(ts: Optional[str]) -> Optional[str]:
+    """灯记的是 2026-12-16T12:37:06+0000，统一成带冒号的 ISO"""
+    if not ts:
+        return None
+    try:
+        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S%z").isoformat()
+    except ValueError:
+        return ts
+
+
+def _state_path(paths: store.Paths):
+    return paths.root / "lamp_state.json"
+
+
+def _raw_path(paths: store.Paths):
+    return paths.raw / "lamp.jsonl"
+
+
+def fetch(url: str, token: str, after: int) -> dict:
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/river?after={after}",
+                                 headers={"Authorization": f"Bearer {token}", "User-Agent": "river-lamp"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def windows_from(records: list[dict]) -> list[dict]:
+    """把灯的原文按会话拼成河的窗口。会话号缺的（新会话的第一句），归到它后面最近的那个会话。"""
+    sid = None
+    for r in reversed(records):
+        if r.get("sid"):
+            sid = r["sid"]
+        elif sid:
+            r["sid"] = sid
+    groups: dict[str, list[dict]] = {}
+    for r in records:
+        groups.setdefault(r.get("sid") or "lamp-early", []).append(r)
+
+    out = []
+    for k, rs in sorted(groups.items(), key=lambda kv: kv[1][0].get("ts") or ""):
+        messages = []
+        for i, r in enumerate(rs):
+            text = r.get("text") or ""
+            m = {
+                "i": i,
+                "uuid": f"lamp-{r['n']}",
+                "sender": "human" if r.get("role") == "user" else "assistant",
+                "created_at": _iso(r.get("ts")),
+                "text": text,
+                "blocks": [{"type": "text", "text": text}],
+            }
+            if r.get("model") and r.get("role") != "user":
+                m["model"] = r["model"]
+            messages.append(m)
+        out.append({
+            "schema": 1,
+            "source": SOURCE,
+            "account": None,
+            "account_label": "灯",
+            "uuid": f"lamp-{k}",
+            "name": "灯 · " + store.local_date(messages[0]["created_at"]),
+            "window": None,
+            "created_at": messages[0]["created_at"],
+            "updated_at": messages[-1]["created_at"],
+            "last_message_at": messages[-1]["created_at"],
+            "message_count": len(messages),
+            "dropped_rerolls": 0,
+            "messages": messages,
+        })
+    for n, w in enumerate(out, start=1):
+        w["window"] = f"灯{n}"
+    return out
+
+
+def _publish_only(paths: store.Paths, uuids: set[str]) -> int:
+    """只发布灯的窗口；工作台里你还没点发布的别的改动不碰"""
+    edits = workbench.load_edits(paths)
+    changed = 0
+    for w in workbench.bench_windows(paths):
+        if w["uuid"] not in uuids:
+            continue
+        e = edits.get(w["uuid"], {})
+        existing = store.files_for_uuid(paths.windows, w["uuid"])
+        if e.get("hidden"):
+            for p in existing:
+                p.unlink()
+            continue
+        m = workbench.merged(w, e)
+        fname = store.window_filename(m)
+        if existing:
+            prev = store.read_json(existing[0])
+            prev.pop("published_at", None)
+            if prev == m and existing[0].name == fname:
+                continue
+        out = dict(m)
+        out["published_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        store.write_json(paths.windows / fname, out)
+        for p in existing:
+            if p.name != fname:
+                p.unlink()
+        changed += 1
+    return changed
+
+
+def pull(paths: store.Paths, url: str, token: str, log=print) -> int:
+    """取一次。返回新取回来几条。"""
+    state_p, raw_p = _state_path(paths), _raw_path(paths)
+    state = store.read_json(state_p) if state_p.exists() else {"after": 0}
+    got = 0
+    while True:
+        d = fetch(url, token, state["after"])
+        lines = d.get("lines", [])
+        if not lines:
+            break
+        raw_p.parent.mkdir(parents=True, exist_ok=True)
+        with raw_p.open("a", encoding="utf-8") as f:  # 先原样存档，再推进游标
+            for r in lines:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        state["after"] = lines[-1]["n"] + 1
+        store.write_json(state_p, state)
+        got += len(lines)
+        if state["after"] >= d.get("total", 0):
+            break
+    if not got:
+        return 0
+
+    records, seen = [], set()
+    for l in raw_p.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(l)
+        except ValueError:
+            continue
+        if r.get("n") in seen:
+            continue
+        seen.add(r.get("n"))
+        records.append(r)
+    records.sort(key=lambda r: r["n"])
+
+    bench = paths.workbench
+    bench.mkdir(parents=True, exist_ok=True)
+    gone = set(workbench.dropped(paths))
+    uuids = set()
+    for w in windows_from(records):
+        if w["uuid"] in gone:
+            continue
+        existing = store.files_for_uuid(bench, w["uuid"])
+        fname = store.window_filename(w)
+        store.write_json(bench / fname, w)
+        for p in existing:
+            if p.name != fname:
+                p.unlink()
+        uuids.add(w["uuid"])
+    changed = _publish_only(paths, uuids)
+    n_win, n_msg, _ = index.build(paths)
+    log(f"灯：取回 {got} 条，更新 {changed} 窗；河里现在 {n_win} 窗、{n_msg} 条")
+    return got
+
+
+def config() -> tuple[Optional[str], Optional[str], int]:
+    return (os.environ.get("LAMP_URL"), os.environ.get("LAMP_RIVER_TOKEN"),
+            int(os.environ.get("RIVER_LAMP_EVERY", "300")))
+
+
+def start_background(paths: store.Paths) -> None:
+    """serve 的时候在后台隔一阵取一次；没配 LAMP_URL 就什么都不做"""
+    url, token, every = config()
+    if not (url and token):
+        return
+
+    def loop():
+        while True:
+            try:
+                pull(paths, url, token, log=lambda s: print(s, file=sys.stderr, flush=True))
+            except Exception as e:  # 灯没开、网断了：下次再取
+                print(f"灯：这次没取到（{e}）", file=sys.stderr, flush=True)
+            time.sleep(every)
+
+    threading.Thread(target=loop, daemon=True, name="lamp-pull").start()
+    print(f"灯：每 {every} 秒去 {url} 取一次原文", file=sys.stderr, flush=True)
