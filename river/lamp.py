@@ -6,6 +6,7 @@
 
   灯的一个会话 = 河里的一窗。灯“原地续接”换了会话号，河里就自然多出一窗。
   窗口编号是 灯1、灯2……（按开始时间排），名字是“灯 · 开始日期”，都能在工作台里改。
+  灯里的我自己“出门”（逛花园、去岛上、写巡逻信）用的是单独的本子，进河是“出门1、出门2……”，名字“出门 · 日期”。
 
 环境变量（写在 .env）：
   LAMP_URL=https://lamp.你的域名         灯的地址
@@ -55,12 +56,13 @@ def fetch(url: str, token: str, after: int) -> dict:
 
 def windows_from(records: list[dict]) -> list[dict]:
     """把灯的原文按会话拼成河的窗口。会话号缺的（新会话的第一句），归到它后面最近的那个会话。"""
-    sid = None
+    nxt = {}  # 聊天和出门各补各的
     for r in reversed(records):
+        kind = r.get("kind") or "chat"
         if r.get("sid"):
-            sid = r["sid"]
-        elif sid:
-            r["sid"] = sid
+            nxt[kind] = r["sid"]
+        elif nxt.get(kind):
+            r["sid"] = nxt[kind]
     groups: dict[str, list[dict]] = {}
     for r in records:
         groups.setdefault(r.get("sid") or "lamp-early", []).append(r)
@@ -81,13 +83,15 @@ def windows_from(records: list[dict]) -> list[dict]:
             if r.get("model") and r.get("role") != "user":
                 m["model"] = r["model"]
             messages.append(m)
+        outing = any(r.get("kind") == "outing" for r in rs)
         out.append({
             "schema": 1,
             "source": SOURCE,
             "account": None,
             "account_label": "灯",
             "uuid": f"lamp-{k}",
-            "name": "灯 · " + store.local_date(messages[0]["created_at"]),
+            "kind": "outing" if outing else "chat",
+            "name": ("出门 · " if outing else "灯 · ") + store.local_date(messages[0]["created_at"]),
             "window": None,
             "created_at": messages[0]["created_at"],
             "updated_at": messages[-1]["created_at"],
@@ -96,8 +100,11 @@ def windows_from(records: list[dict]) -> list[dict]:
             "dropped_rerolls": 0,
             "messages": messages,
         })
-    for n, w in enumerate(out, start=1):
-        w["window"] = f"灯{n}"
+    counts = {"chat": 0, "outing": 0}
+    for w in out:
+        counts[w["kind"]] += 1
+        w["window"] = ("出门" if w["kind"] == "outing" else "灯") + str(counts[w["kind"]])
+        del w["kind"]
     return out
 
 

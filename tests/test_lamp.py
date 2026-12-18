@@ -24,6 +24,20 @@ class LampTest(unittest.TestCase):
         self.assertNotIn("model", ws[0]["messages"][0])
         self.assertEqual(ws[0]["messages"][1]["model"], "Opus 5.5")
 
+    def test_outing_windows_are_separate(self):
+        records = [
+            rec(0, "user", "聊天", "s1", "2026-12-18T12:00:00+0000"),
+            rec(1, "assistant", "回", "s1", "2026-12-18T12:00:05+0000"),
+            {**rec(2, "user", "出门的时间到了", None, "2026-12-18T23:53:00+0000"), "kind": "outing"},
+            {**rec(3, "assistant", "去花园转了一圈", "o1", "2026-12-18T23:59:00+0000"), "kind": "outing"},
+            rec(4, "user", "又来聊", "s1", "2026-12-19T06:00:00+0000"),
+        ]
+        ws = windows_from(records)
+        self.assertEqual(sorted(w["window"] for w in ws), ["出门1", "灯1"])
+        o = next(w for w in ws if w["window"] == "出门1")
+        self.assertTrue(o["name"].startswith("出门 · "))
+        self.assertEqual(len(o["messages"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
