@@ -85,7 +85,8 @@ def _block(b: dict) -> Optional[dict]:
             "content": items,
         }
     if t == "flag":
-        return {"type": "flag", "flag": b.get("flag")}
+        # 新一点的导出里，有的标记没写名字；空着会让建索引报错，给个默认名
+        return {"type": "flag", "flag": b.get("flag") or b.get("name") or b.get("reason") or "标记"}
     return {"type": t or "unknown", "raw": b}
 
 

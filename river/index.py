@@ -63,7 +63,7 @@ def build(paths: store.Paths) -> tuple[int, int, bool]:
                 "INSERT INTO messages (uuid, window_uuid, i, sender, created_at, text, tools, flags)"
                 " VALUES (?,?,?,?,?,?,?,?)",
                 (m["uuid"], w["uuid"], m["i"], m.get("sender"), m.get("created_at"), m.get("text") or "",
-                 ",".join(tools), ",".join(m.get("flags", []))),
+                 ",".join(str(x) for x in tools if x), ",".join(str(x) for x in (m.get("flags") or []) if x)),
             )
             n_msg += 1
     if has_fts:
