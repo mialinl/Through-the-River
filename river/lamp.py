@@ -56,6 +56,11 @@ def fetch(url: str, token: str, after: int) -> dict:
 
 def windows_from(records: list[dict]) -> list[dict]:
     """把灯的原文按会话拼成河的窗口。会话号缺的（新会话的第一句），归到它后面最近的那个会话。"""
+    # 旧版灯有个毛病：出门本子的第一句记成了聊天的会话号。出门的记录要是跟聊天撞了号，就当它没写号，往后找出门的号补
+    chat_sids = {r.get("sid") for r in records if (r.get("kind") or "chat") == "chat" and r.get("sid")}
+    for r in records:
+        if r.get("kind") == "outing" and r.get("sid") in chat_sids:
+            r["sid"] = None
     nxt = {}  # 聊天和出门各补各的
     for r in reversed(records):
         kind = r.get("kind") or "chat"
@@ -64,8 +69,10 @@ def windows_from(records: list[dict]) -> list[dict]:
         elif nxt.get(kind):
             r["sid"] = nxt[kind]
     groups: dict[str, list[dict]] = {}
-    for r in records:
-        groups.setdefault(r.get("sid") or "lamp-early", []).append(r)
+    for r in records:  # 聊天和出门分开分组，就算会话号撞了也不会混成一窗
+        kind = r.get("kind") or "chat"
+        key = (r.get("sid") or "lamp-early") if kind == "chat" else "o-" + (r.get("sid") or "early")
+        groups.setdefault(key, []).append(r)
 
     out = []
     for k, rs in sorted(groups.items(), key=lambda kv: kv[1][0].get("ts") or ""):
@@ -138,8 +145,8 @@ def _publish_only(paths: store.Paths, uuids: set[str]) -> int:
     return changed
 
 
-def pull(paths: store.Paths, url: str, token: str, log=print) -> int:
-    """取一次。返回新取回来几条。"""
+def pull(paths: store.Paths, url: str, token: str, log=print, rebuild: bool = False) -> int:
+    """取一次。返回新取回来几条。rebuild=True 时没有新的也按存档重拼一遍灯的窗口。"""
     state_p, raw_p = _state_path(paths), _raw_path(paths)
     state = store.read_json(state_p) if state_p.exists() else {"after": 0}
     got = 0
@@ -157,7 +164,7 @@ def pull(paths: store.Paths, url: str, token: str, log=print) -> int:
         got += len(lines)
         if state["after"] >= d.get("total", 0):
             break
-    if not got:
+    if not got and not (rebuild and raw_p.exists()):
         return 0
 
     records, seen = [], set()
@@ -186,6 +193,15 @@ def pull(paths: store.Paths, url: str, token: str, log=print) -> int:
             if p.name != fname:
                 p.unlink()
         uuids.add(w["uuid"])
+    # 拼法变了以后，旧的灯窗口可能换了编号：工作台和发布区里不再出现的灯窗口收掉
+    for folder in (bench, paths.windows):
+        for f in store.window_files(folder):
+            try:
+                w = store.read_json(f)
+            except Exception:
+                continue
+            if w.get("source") == SOURCE and w.get("uuid") not in uuids:
+                f.unlink()
     changed = _publish_only(paths, uuids)
     n_win, n_msg, _ = index.build(paths)
     log(f"灯：取回 {got} 条，更新 {changed} 窗；河里现在 {n_win} 窗、{n_msg} 条")

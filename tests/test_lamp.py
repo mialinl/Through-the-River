@@ -39,5 +39,21 @@ class LampTest(unittest.TestCase):
         self.assertEqual(len(o["messages"]), 2)
 
 
+    def test_outing_prompt_logged_with_chat_sid_goes_back_to_outing(self):
+        # 旧版灯把出门第一句记成了聊天的会话号
+        records = [
+            rec(0, "user", "聊天", "s1", "2026-12-24T11:00:00+0000"),
+            {**rec(1, "user", "出门的时间到了", "s1", "2026-12-24T12:00:00+0000"), "kind": "outing"},
+            {**rec(2, "assistant", "去岛上了", "o1", "2026-12-24T12:10:00+0000"), "kind": "outing"},
+            rec(3, "assistant", "回聊天", "s1", "2026-12-24T12:20:00+0000"),
+        ]
+        ws = windows_from(records)
+        chat = next(w for w in ws if w["window"].startswith("灯"))
+        out = next(w for w in ws if w["window"].startswith("出门"))
+        self.assertEqual([m["text"] for m in chat["messages"]], ["聊天", "回聊天"])
+        self.assertEqual([m["text"] for m in out["messages"]], ["出门的时间到了", "去岛上了"])
+        self.assertTrue(chat["name"].startswith("灯 · "))
+
+
 if __name__ == "__main__":
     unittest.main()

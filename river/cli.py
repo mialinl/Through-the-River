@@ -186,7 +186,7 @@ def cmd_lamp(args: argparse.Namespace) -> None:
     url, token, _ = lamp.config()
     if not (url and token):
         sys.exit("先在 .env 里写上 LAMP_URL 和 LAMP_RIVER_TOKEN")
-    if not lamp.pull(_paths(args), url, token):
+    if not lamp.pull(_paths(args), url, token, rebuild=args.rebuild):
         print("灯：没有新的")
 
 
@@ -233,6 +233,7 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(func=cmd_drop)
 
     s = sub.add_parser("lamp", help="从灯取一次新的原文进河（serve 的时候会自己在后台取）")
+    s.add_argument("--rebuild", action="store_true", help="没有新的也按存档把灯的窗口重拼一遍")
     s.set_defaults(func=cmd_lamp)
 
     s = sub.add_parser("publish", help="把工作台发布到 windows/ 并更新索引")
