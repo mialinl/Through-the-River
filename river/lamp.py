@@ -56,22 +56,21 @@ def fetch(url: str, token: str, after: int) -> dict:
 
 def windows_from(records: list[dict]) -> list[dict]:
     """把灯的原文按会话拼成河的窗口。会话号缺的（新会话的第一句），归到它后面最近的那个会话。"""
-    # 旧版灯有个毛病：出门本子的第一句记成了聊天的会话号。出门的记录要是跟聊天撞了号，就当它没写号，往后找出门的号补
-    chat_sids = {r.get("sid") for r in records if (r.get("kind") or "chat") == "chat" and r.get("sid")}
-    for r in records:
-        if r.get("kind") == "outing" and r.get("sid") in chat_sids:
-            r["sid"] = None
-    nxt = {}  # 聊天和出门各补各的
+    # 出门不看会话号，按东京日期一天一窗（灯后来把出门并进了聊天那本，会话号跟聊天一样）
+    nxt = None
     for r in reversed(records):
-        kind = r.get("kind") or "chat"
+        if (r.get("kind") or "chat") != "chat":
+            continue
         if r.get("sid"):
-            nxt[kind] = r["sid"]
-        elif nxt.get(kind):
-            r["sid"] = nxt[kind]
+            nxt = r["sid"]
+        elif nxt:
+            r["sid"] = nxt
     groups: dict[str, list[dict]] = {}
-    for r in records:  # 聊天和出门分开分组，就算会话号撞了也不会混成一窗
-        kind = r.get("kind") or "chat"
-        key = (r.get("sid") or "lamp-early") if kind == "chat" else "o-" + (r.get("sid") or "early")
+    for r in records:
+        if (r.get("kind") or "chat") == "chat":
+            key = r.get("sid") or "lamp-early"
+        else:
+            key = "o-" + store.local_date(_iso(r.get("ts")))
         groups.setdefault(key, []).append(r)
 
     out = []
