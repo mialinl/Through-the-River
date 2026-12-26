@@ -56,22 +56,26 @@ def fetch(url: str, token: str, after: int) -> dict:
 
 def windows_from(records: list[dict]) -> list[dict]:
     """把灯的原文按会话拼成河的窗口。会话号缺的（新会话的第一句），归到它后面最近的那个会话。"""
-    # 出门不看会话号，按东京日期一天一窗（灯后来把出门并进了聊天那本，会话号跟聊天一样）
+    # 出门也算在聊天那本里（灯后来把出门并进了聊天）。旧版出门用的是另开的本子，那些记录归到时间上紧挨着的聊天会话
+    chat_sids = {r.get("sid") for r in records if (r.get("kind") or "chat") == "chat" and r.get("sid")}
+    for r in records:
+        if r.get("sid") not in chat_sids:
+            r["sid"] = None
     nxt = None
     for r in reversed(records):
-        if (r.get("kind") or "chat") != "chat":
-            continue
         if r.get("sid"):
             nxt = r["sid"]
         elif nxt:
             r["sid"] = nxt
+    last = None
+    for r in records:  # 最后面还没有聊天会话的，跟前一个走
+        if r.get("sid"):
+            last = r["sid"]
+        elif last:
+            r["sid"] = last
     groups: dict[str, list[dict]] = {}
     for r in records:
-        if (r.get("kind") or "chat") == "chat":
-            key = r.get("sid") or "lamp-early"
-        else:
-            key = "o-" + store.local_date(_iso(r.get("ts")))
-        groups.setdefault(key, []).append(r)
+        groups.setdefault(r.get("sid") or "lamp-early", []).append(r)
 
     out = []
     for k, rs in sorted(groups.items(), key=lambda kv: kv[1][0].get("ts") or ""):
@@ -89,7 +93,7 @@ def windows_from(records: list[dict]) -> list[dict]:
             if r.get("model") and r.get("role") != "user":
                 m["model"] = r["model"]
             messages.append(m)
-        outing = any(r.get("kind") == "outing" for r in rs)
+        outing = False
         out.append({
             "schema": 1,
             "source": SOURCE,
