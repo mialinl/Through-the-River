@@ -20,6 +20,7 @@ import os
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from typing import Optional
@@ -52,6 +53,33 @@ def fetch(url: str, token: str, after: int) -> dict:
                                  headers={"Authorization": f"Bearer {token}", "User-Agent": "river-lamp"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def pull_keeps(paths: store.Paths, url: str, token: str, log=print) -> int:
+    """灯里的我用 keep 放进柜子的东西：取回来放进河的柜子。灯是旧版（没有 /api/shelf）就算了"""
+    from . import shelf
+    state_p = _state_path(paths)
+    state = store.read_json(state_p) if state_p.exists() else {"after": 0}
+    after = state.get("shelf_after", 0)
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/shelf?after={after}",
+                                 headers={"Authorization": f"Bearer {token}", "User-Agent": "river-lamp"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return 0
+        raise
+    keeps = d.get("items", [])
+    if not keeps:
+        return 0
+    n = shelf.take_lamp_keeps(paths, keeps)
+    state = store.read_json(state_p) if state_p.exists() else {"after": 0}
+    state["shelf_after"] = keeps[-1]["n"] + 1
+    store.write_json(state_p, state)
+    if n:
+        log(f"灯：柜子里多了 {n} 件（灯里的我放的）")
+    return n
 
 
 def windows_from(records: list[dict]) -> list[dict]:
@@ -167,6 +195,10 @@ def pull(paths: store.Paths, url: str, token: str, log=print, rebuild: bool = Fa
         got += len(lines)
         if state["after"] >= d.get("total", 0):
             break
+    try:
+        pull_keeps(paths, url, token, log=log)
+    except Exception as e:
+        log(f"灯：柜子这次没取到（{e}）")
     if not got and not (rebuild and raw_p.exists()):
         return 0
 
@@ -205,6 +237,13 @@ def pull(paths: store.Paths, url: str, token: str, log=print, rebuild: bool = Fa
                 continue
             if w.get("source") == SOURCE and w.get("uuid") not in uuids:
                 f.unlink()
+    try:  # 灯里我写的 ```html 小网页，自动放进柜子的“作品”
+        from . import shelf
+        k = shelf.harvest_html(paths, records)
+        if k:
+            log(f"灯：找到 {k} 个新的小网页，放进柜子了")
+    except Exception as e:
+        log(f"灯：捡小网页的时候出错了（{e}）")
     changed = _publish_only(paths, uuids)
     n_win, n_msg, _ = index.build(paths)
     log(f"灯：取回 {got} 条，更新 {changed} 窗；河里现在 {n_win} 窗、{n_msg} 条")

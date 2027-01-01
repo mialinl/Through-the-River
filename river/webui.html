@@ -119,6 +119,40 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 }
 #drop.on { display: flex; }
 #drop div { background: var(--panel); padding: 28px 40px; border-radius: 16px; border: 2px dashed var(--accent); font-size: 16px; }
+.modes { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.modes button { border: 0; border-radius: 0; background: var(--panel); padding: 5px 14px; }
+.modes button.on { background: var(--accent); color: #fff; }
+.shelf-side .sec { display: flex; justify-content: space-between; padding: 10px 12px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; }
+.shelf-side .sec:hover { background: var(--panel); }
+.shelf-side .sec.active { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow); font-weight: 600; }
+.shelf-side .sec span { color: var(--muted); font-weight: 400; }
+.shelf { padding: 16px 28px 60px; }
+.shelf .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.shelf .bar h2 { font-size: 16px; margin: 0; flex: 1; }
+.shelf h3 { font-size: 13px; color: var(--muted); font-weight: 500; margin: 18px 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; }
+.tile:hover { border-color: var(--faint); }
+.tile .thumb { height: 120px; background: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 34px; overflow: hidden; }
+.tile .thumb img, .tile .thumb video { width: 100%; height: 100%; object-fit: cover; }
+.tile .thumb iframe { width: 200%; height: 240px; border: 0; transform: scale(.5); transform-origin: 0 0; pointer-events: none; background: #fff; }
+.tile .t { padding: 8px 10px 2px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .m { padding: 0 10px 8px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile.text .thumb { font-size: 13px; color: var(--ink); padding: 10px; text-align: left; align-items: flex-start; line-height: 1.5; font-size: 12px; }
+.dlg { position: fixed; inset: 0; background: rgba(30, 30, 30, .4); display: flex; align-items: center; justify-content: center; z-index: 15; }
+.dlg .box { background: var(--panel); border-radius: 16px; width: min(760px, 94vw); max-height: 92vh; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+.dlg .preview { max-height: 56vh; display: flex; justify-content: center; background: var(--bg); border-radius: 12px; overflow: hidden; }
+.dlg .preview img, .dlg .preview video { max-width: 100%; max-height: 56vh; object-fit: contain; }
+.dlg .preview iframe { width: 100%; height: 56vh; border: 0; background: #fff; }
+.dlg .preview audio { margin: 30px; width: 90%; }
+.dlg .preview pre { white-space: pre-wrap; padding: 14px; margin: 0; width: 100%; }
+.dlg label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.dlg .row { display: flex; gap: 10px; }
+.dlg .row label { flex: 1; }
+.dlg textarea { min-height: 80px; resize: vertical; }
+.dlg .btns { display: flex; gap: 8px; justify-content: flex-end; }
+.dlg .btns .danger { margin-right: auto; }
+.src-chip { font-size: 11px; color: var(--accent); }
 #toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
   padding: 9px 16px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .3s; pointer-events: none;
@@ -130,6 +164,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 <body>
 <header>
   <h1>Through the River <span>· 工作台</span></h1>
+  <div class="modes"><button id="m-river" class="on">原文</button><button id="m-shelf">柜子</button></div>
   <input id="q" type="search" placeholder="搜原文，几个词用空格隔开">
   <button id="btn-import" title="也可以直接把文件拖进页面">导入</button>
   <input id="file" type="file" accept=".zip,.json,.db" hidden>
@@ -208,8 +243,9 @@ function card(w) {
 }
 
 function renderList() {
+  if (typeof mode !== "undefined" && mode === "shelf") return;
   const list = $("#list");
-  list.replaceChildren();
+  list.replaceChildren(); list.classList.remove("shelf-side");
   const main = windows.filter(w => w.state !== "hidden" && w.window);
   const extra = windows.filter(w => w.state !== "hidden" && !w.window);
   const hidden = windows.filter(w => w.state === "hidden");
@@ -433,6 +469,107 @@ window.addEventListener("drop", (e) => {
   const f = e.dataTransfer.files[0];
   if (f) importFile(f);
 });
+
+/* —— 柜子：作品 / 树枝仓库 / 相册 —— */
+const SEC_ICON = {works: "🪟", branches: "🌿", album: "📷"};
+const KIND_ICON = {image: "🖼", video: "🎞", audio: "🎵", html: "🪟", text: "📝", file: "📦"};
+let shelfSec = "works", shelfData = null, mode = "river";
+function setMode(m) {
+  mode = m; $("#m-river").classList.toggle("on", m === "river"); $("#m-shelf").classList.toggle("on", m === "shelf");
+  $("#q").hidden = $("#btn-import").hidden = $("#btn-publish").hidden = m === "shelf";
+  if (m === "river") { renderList(); $("#view").replaceChildren(el("div", "empty", "从左边选一窗开始读")); }
+  else loadShelf();
+}
+$("#m-river").onclick = () => setMode("river");
+$("#m-shelf").onclick = () => setMode("shelf");
+async function loadShelf() {
+  try { shelfData = await api("/api/shelf"); } catch (e) { toast(e.message); return; }
+  const side = $("#list"); side.replaceChildren(); side.classList.add("shelf-side");
+  Object.entries(shelfData.sections).forEach(([k, name]) => {
+    const n = shelfData.items.filter(i => i.section === k).length;
+    const d = el("div", "sec" + (k === shelfSec ? " active" : ""));
+    d.append(el("b", "", `${SEC_ICON[k]} ${name}`), el("span", "", String(n)));
+    d.onclick = () => { shelfSec = k; loadShelf(); };
+    side.append(d);
+  });
+  renderShelf();
+}
+function tile(i) {
+  const t = el("div", "tile" + (i.kind === "text" && !i.file ? " text" : ""));
+  const th = el("div", "thumb");
+  const url = i.file ? "/shelf/" + encodeURIComponent(i.file) : "";
+  if (i.kind === "image") { const im = el("img"); im.src = url; im.loading = "lazy"; th.append(im); }
+  else if (i.kind === "video") { const v = el("video"); v.src = url + "#t=0.5"; v.muted = true; v.preload = "metadata"; th.append(v); }
+  else if (i.kind === "html") { const f = el("iframe"); f.src = url; f.setAttribute("sandbox", "allow-scripts"); f.loading = "lazy"; th.append(f); }
+  else if (!i.file && i.note) th.textContent = i.note.slice(0, 120);
+  else th.textContent = KIND_ICON[i.kind] || "📦";
+  t.append(th, el("div", "t", i.title));
+  const m = el("div", "m", [i.date, i.source === "lamp" ? "灯里的我放的" : ""].filter(Boolean).join(" · ") || " ");
+  t.append(m);
+  t.onclick = () => openItem(i);
+  return t;
+}
+function renderShelf() {
+  const box = el("div", "shelf");
+  const bar = el("div", "bar");
+  bar.append(el("h2", "", `${SEC_ICON[shelfSec]} ${shelfData.sections[shelfSec]}`));
+  const add = el("button", "primary", "放一件进来"); add.onclick = () => openItem(null);
+  bar.append(add); box.append(bar);
+  const items = shelfData.items.filter(i => i.section === shelfSec);
+  if (!items.length) box.append(el("p", "empty", shelfSec === "branches" ? "树枝还没搬进来。" : "还空着。"));
+  if (shelfSec === "branches") {
+    shelfData.places.forEach(p => {
+      const g = items.filter(i => (i.place || "未定") === p); if (!g.length) return;
+      box.append(el("h3", "", `${p} · ${g.length}`));
+      const tl = el("div", "tiles"); g.forEach(i => tl.append(tile(i))); box.append(tl);
+    });
+  } else { const tl = el("div", "tiles"); items.forEach(i => tl.append(tile(i))); box.append(tl); }
+  $("#view").replaceChildren(box);
+}
+function openItem(i) {
+  const d = el("div", "dlg"), b = el("div", "box"); d.append(b);
+  const close = () => d.remove();
+  d.onclick = (e) => { if (e.target === d) close(); };
+  if (i && i.file) {
+    const pv = el("div", "preview"), url = "/shelf/" + encodeURIComponent(i.file);
+    if (i.kind === "image") { const im = el("img"); im.src = url; pv.append(im); }
+    else if (i.kind === "video") { const v = el("video"); v.src = url; v.controls = true; pv.append(v); }
+    else if (i.kind === "audio") { const a = el("audio"); a.src = url; a.controls = true; pv.append(a); }
+    else if (i.kind === "html") { const f = el("iframe"); f.src = url; f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals"); pv.append(f); }
+    else { const a = el("a", "", "打开文件"); a.href = url; a.target = "_blank"; pv.append(a); }
+    b.append(pv);
+  }
+  let file = null;
+  if (!i) {
+    const pick = el("input"); pick.type = "file"; pick.accept = "image/*,video/*,audio/*,.html,.htm,.txt,.md";
+    pick.onchange = () => { file = pick.files[0] || null; if (file && !title.value) title.value = file.name.replace(/\.[^.]+$/, ""); };
+    const l = el("label", "", shelfSec === "branches" ? "图（可以不放）" : "文件（图、视频、网页、录音；树枝可以不放）"); l.append(pick); b.append(l);
+  }
+  const lab = (text, input) => { const l = el("label", "", text); l.append(input); return l; };
+  const title = el("input"); title.value = i ? i.title : ""; title.placeholder = "标题";
+  const date = el("input"); date.value = i ? (i.date || "") : new Date().toISOString().slice(0, 10); date.placeholder = "日期，比如 2027-01-01";
+  const note = el("textarea"); note.value = i ? (i.note || "") : ""; note.placeholder = shelfSec === "branches" ? "树枝的故事" : "说明：是什么、在哪、为什么留着";
+  const row = el("div", "row"); row.append(lab("标题", title), lab("日期", date));
+  const sec = i ? i.section : shelfSec;
+  let place = null;
+  if (sec === "branches") { place = el("select"); shelfData.places.forEach(p => { const o = el("option", "", p); o.value = p; place.append(o); }); place.value = i ? (i.place || "未定") : "未定"; row.append(lab("放哪", place)); }
+  b.append(row, lab("说明", note));
+  if (i && i.source === "lamp") b.append(el("div", "src-chip", "这件是灯里的我放进来的"));
+  const btns = el("div", "btns");
+  if (i) { const del = el("button", "danger", "拿出柜子"); del.onclick = async () => { if (!confirm(`把「${i.title}」拿出柜子？文件也会删掉。`)) return; try { await post("/api/shelf/delete", {id: i.id}); close(); loadShelf(); } catch (e) { toast(e.message); } }; btns.append(del); }
+  const cancel = el("button", "", "取消"); cancel.onclick = close;
+  const ok = el("button", "primary", i ? "保存" : "放进去");
+  ok.onclick = async () => {
+    if (!title.value.trim()) { toast("写个标题嘛"); return; }
+    try {
+      if (i) await post("/api/shelf/edit", {id: i.id, title: title.value, note: note.value, date: date.value, place: place ? place.value : undefined});
+      else await api("/api/shelf/upload", {method: "POST", body: file || "", headers: {"X-River-Token": TOKEN, "X-Section": sec, "X-Title": encodeURIComponent(title.value), "X-Note": encodeURIComponent(note.value), "X-Date": encodeURIComponent(date.value), "X-Place": encodeURIComponent(place ? place.value : ""), "X-Filename": encodeURIComponent(file ? file.name : "")}});
+      toast(i ? "改好了" : "放进柜子了"); close(); loadShelf();
+    } catch (e) { toast(e.message); }
+  };
+  btns.append(cancel, ok); b.append(btns);
+  document.body.append(d);
+}
 
 loadWindows().catch(e => toast(e.message, 6000));
 </script>

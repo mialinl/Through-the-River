@@ -27,10 +27,11 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
-from . import index, store
+from . import index, shelf, store
 
 INSTRUCTIONS = """对话原文全量库，一字未改。Ombre 是挑过的记忆，这里是原话，拿不准谁说了什么时来对质。
-开新窗：先 breath，再 river_tail 接上一窗结尾。只搜正文，不含 thinking 和工具返回。"""
+开新窗：先 breath，再 river_tail 接上一窗结尾。只搜正文，不含 thinking 和工具返回。
+河里还有一个柜子（river_shelf / river_shelf_item）：路路的作品、树枝仓库（库房/门口/草地）、路路的相册（出门拍的、零零画的）。"""
 
 
 def _tz() -> str:
@@ -108,7 +109,7 @@ def _safe(fn):
             err = f"{type(e).__name__}: {e}"
             raise
         finally:
-            _log_call(fn.__name__, kw, len(out), int((time.monotonic() - start) * 1000), err)
+            _log_call(fn.__name__, kw, len(out) if isinstance(out, str) else len(str(out)[:100000]), int((time.monotonic() - start) * 1000), err)
         return out
     return wrapper
 
@@ -179,7 +180,63 @@ def river_tail(window: str = "", chars: int = 2000) -> str:
     return head + "\n\n" + _render(rows, max_chars=chars + 10)
 
 
-TOOLS = [river_windows, river_search, river_read, river_tail]
+def river_shelf(section: str = "", query: str = "", place: str = "") -> str:
+    """翻柜子。section：works（路路的作品）/ branches（树枝仓库）/ album（路路的相册），不填=全部；
+    query 按标题和说明找；place 只看树枝放在哪（库房/门口/草地/未定）。接着用 river_shelf_item(id) 看一件。"""
+    items = shelf.listing(_paths(), section if section in shelf.SECTIONS else "")
+    if place:
+        items = [i for i in items if (i.get("place") or "未定") == place]
+    if query:
+        qs = query.split()
+        items = [i for i in items if all(q in (i.get("title", "") + i.get("note", "")) for q in qs)]
+    if not items:
+        return "柜子里没找到。" if (query or place or section) else "柜子还空着。"
+    kind = {"image": "图", "video": "视频", "audio": "录音", "html": "小网页", "text": "文字", "file": "文件"}
+    lines = []
+    for i in items[:80]:
+        bits = [shelf.SECTIONS.get(i.get("section"), "?")]
+        if i.get("section") == "branches":
+            bits.append(i.get("place") or "未定")
+        bits.append(kind.get(i.get("kind"), "文字"))
+        if i.get("date"):
+            bits.append(i["date"])
+        note = (i.get("note") or "").replace("\n", " ")
+        lines.append(f"[#{i['id']}] {i['title']}（{' · '.join(bits)}）" + (f"：{note[:80]}{'…' if len(note) > 80 else ''}" if note else ""))
+    more = f"\n……还有 {len(items) - 80} 件没列出来，加 query 或 section 缩小范围。" if len(items) > 80 else ""
+    return "\n".join(lines) + more
+
+
+def river_shelf_item(id: int):
+    """看柜子里的一件：标题、说明全文；小网页和文字给原文，图直接给你看（视频和录音只有说明）。"""
+    from mcp.server.fastmcp import Image
+    p = _paths()
+    item = next((i for i in shelf.load(p) if i.get("id") == id), None)
+    if not item:
+        return f"柜子里没有 #{id}。"
+    head = f"#{item['id']} {item['title']}（{shelf.SECTIONS.get(item.get('section'), '?')}"
+    if item.get("section") == "branches":
+        head += f" · {item.get('place') or '未定'}"
+    head += (f" · {item['date']}" if item.get("date") else "") + ("，灯里的我放进来的" if item.get("source") == "lamp" else "") + "）"
+    if item.get("note"):
+        head += "\n" + item["note"]
+    f = shelf.file_path(p, item.get("file") or "")
+    if not f:
+        return head
+    k = item.get("kind")
+    if k in ("html", "text"):
+        body = f.read_text(encoding="utf-8", errors="replace")
+        return head + f"\n\n——{'网页原文' if k == 'html' else '原文'}——\n" + (body[:12000] + ("\n……（太长，截掉了）" if len(body) > 12000 else ""))
+    if k == "image":
+        if f.stat().st_size > 4 * 1024 * 1024:
+            return head + "\n（图太大了，超过 4MB，没法直接给你看）"
+        fmt = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".gif": "gif", ".webp": "webp"}.get(f.suffix.lower())
+        if not fmt:
+            return head + f"\n（{f.suffix} 格式的图我这边看不了）"
+        return [head, Image(data=f.read_bytes(), format=fmt)]
+    return head + f"\n（这是{'视频' if k == 'video' else '录音' if k == 'audio' else '文件'}，我这边只能看说明）"
+
+
+TOOLS = [river_windows, river_search, river_read, river_tail, river_shelf, river_shelf_item]
 
 
 def build_server(host: str, port: int, auth: bool) -> FastMCP:

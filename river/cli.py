@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -11,6 +12,25 @@ from .split import import_file
 WHO = {"human": "你", "assistant": "Claude"}
 WHO_ARG = {"你": "human", "me": "human", "human": "human", "claude": "assistant", "Claude": "assistant",
            "assistant": "assistant"}
+
+
+def cmd_shelf_import(args: argparse.Namespace) -> None:
+    """[{"section": "branches", "title": "...", "note": "...", "place": "库房", "date": "...", "key": "..."}]"""
+    import sys as _sys
+    from . import shelf
+    raw = _sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+    items = json.loads(raw)
+    paths = _paths(args)
+    n = 0
+    for it in items:
+        key = it.get("key") or ""
+        if key and (shelf.is_gone(paths, key) or any(i.get("key") == key for i in shelf.load(paths))):
+            continue
+        shelf.add(paths, it.get("section", "works"), it.get("title", ""), note=it.get("note", ""),
+                  date=it.get("date", ""), place=it.get("place", ""), key=key, source=it.get("source", "manual"),
+                  text=it.get("html", ""), filename="page.html" if it.get("html") else "")
+        n += 1
+    print(f"柜子：放进去 {n} 件（一共 {len(items)} 件，重复的跳过了）")
 
 
 def _paths(args: argparse.Namespace) -> store.Paths:
@@ -255,6 +275,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--around", type=int, default=5, help="前后各读几条（默认 5）")
     s.add_argument("--tail", type=int, help="读最后几条")
     s.set_defaults(func=cmd_read)
+
+    s = sub.add_parser("shelf-import", help="把一份 JSON 清单放进柜子（- 表示从标准输入读）")
+    s.add_argument("file")
+    s.set_defaults(func=cmd_shelf_import)
 
     s = sub.add_parser("web", help="打开本地网页：读原文、写便条、调编号、导入")
     s.add_argument("--port", type=int, default=18003)

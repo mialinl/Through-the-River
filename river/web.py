@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import index, store, workbench
+from . import index, shelf, store, workbench
 from .split import import_file
 
 HTML = Path(__file__).with_name("webui.html")
@@ -242,6 +242,25 @@ def make_handler(app: App, port: int):
                     self._json(app.messages(q["uuid"], int(q.get("offset", 0)), min(int(q.get("limit", 60)), 300)))
                 elif url.path == "/api/search":
                     self._json(app.search(q))
+                elif url.path == "/api/shelf":
+                    self._json({"items": shelf.listing(app.paths, q.get("section", "")), "sections": shelf.SECTIONS,
+                                "places": shelf.PLACES})
+                elif url.path.startswith("/shelf/"):  # 柜子里的图、视频、网页本身
+                    f = shelf.file_path(app.paths, unquote(url.path[len("/shelf/"):]))
+                    if not f:
+                        return self._json({"error": "没有这个文件"}, 404)
+                    import mimetypes
+                    ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                    if ctype.startswith("text/"):
+                        ctype += "; charset=utf-8"
+                    body = f.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    if f.suffix.lower() in (".html", ".htm"):  # 小网页关进沙盒，碰不到工作台的口令
+                        self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals")
+                    self.end_headers()
+                    self.wfile.write(body)
                 else:
                     self._json({"error": "没有这个地址"}, 404)
             except (LookupError, SystemExit, ValueError) as e:
@@ -253,6 +272,16 @@ def make_handler(app: App, port: int):
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
             try:
+                if url.path == "/api/shelf/upload":  # 往柜子里放一件（文件在 body，别的在请求头）
+                    if length > shelf.MAX_FILE:
+                        raise ValueError("文件太大了（300MB 以内）")
+                    h = lambda k: unquote(self.headers.get(k) or "")
+                    data = self.rfile.read(length) if length > 0 else None
+                    with app.write_lock:
+                        item = shelf.add(app.paths, h("X-Section"), h("X-Title"), note=h("X-Note"), data=data,
+                                         filename=h("X-Filename"), date=h("X-Date"), place=h("X-Place"))
+                    self._json(item)
+                    return
                 if url.path == "/api/import":
                     if length <= 0 or length > MAX_UPLOAD:
                         raise ValueError("文件是空的或者太大了")
@@ -267,6 +296,11 @@ def make_handler(app: App, port: int):
                     self._json(app.publish())
                 elif url.path == "/api/drop":
                     self._json(app.drop(body))
+                elif url.path == "/api/shelf/edit":
+                    self._json(shelf.edit(app.paths, int(body["id"]), **{k: body.get(k) for k in ("title", "note", "date", "place", "section")}))
+                elif url.path == "/api/shelf/delete":
+                    shelf.remove(app.paths, int(body["id"]))
+                    self._json({"ok": True})
                 else:
                     self._json({"error": "没有这个地址"}, 404)
             except (LookupError, SystemExit, ValueError, KeyError) as e:
