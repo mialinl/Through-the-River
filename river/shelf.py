@@ -75,8 +75,44 @@ def _safe_name(name: str) -> str:
     return name or "file"
 
 
-def kind_of(filename: str) -> str:
-    return KINDS.get(Path(filename or "").suffix.lower(), "file")
+def kind_of(filename: str, head: bytes = b"") -> str:
+    """先看扩展名；认不出就看文件开头几个字节（手机给的文件名有时没有扩展名或者很怪）"""
+    k = KINDS.get(Path(filename or "").suffix.lower())
+    return k or sniff(head) or "file"
+
+
+def sniff(head: bytes) -> Optional[str]:
+    h = head[:16]
+    if h[4:8] == b"ftyp":  # mp4 / mov / m4v / heic 都是这个开头
+        brand = h[8:12]
+        return "image" if brand in (b"heic", b"heix", b"mif1", b"avif") else "audio" if brand in (b"M4A ",) else "video"
+    if h[:4] == b"\x1a\x45\xdf\xa3":
+        return "video"  # webm / mkv
+    if h[:3] == b"\xff\xd8\xff" or h[:8] == b"\x89PNG\r\n\x1a\n" or h[:4] == b"GIF8" or (h[:4] == b"RIFF" and h[8:12] == b"WEBP"):
+        return "image"
+    if h[:4] == b"RIFF" and h[8:12] == b"WAVE" or h[:3] == b"ID3" or h[:2] == b"\xff\xfb":
+        return "audio"
+    if h.lstrip()[:1] == b"<":
+        return "html"
+    return None
+
+
+def refresh_kind(paths: store.Paths, item: dict) -> dict:
+    """以前按扩展名认成“文件”的，打开时重新看一眼内容"""
+    if item.get("kind") == "file" and item.get("file"):
+        f = files_dir(paths) / item["file"]
+        if f.is_file():
+            with f.open("rb") as fh:
+                k = sniff(fh.read(16))
+            if k:
+                with _lock:
+                    items = load(paths)
+                    for i in items:
+                        if i.get("id") == item["id"]:
+                            i["kind"] = k
+                    _save(paths, items)
+                item = {**item, "kind": k}
+    return item
 
 
 def add(paths: store.Paths, section: str, title: str, note: str = "", data: Optional[bytes] = None,
@@ -105,7 +141,7 @@ def add(paths: store.Paths, section: str, title: str, note: str = "", data: Opti
             if item.get("file") and item["file"] != fname:
                 (d / item["file"]).unlink(missing_ok=True)
             (d / fname).write_bytes(body)
-            item["file"], item["kind"], item["size"] = fname, kind_of(fname), len(body)
+            item["file"], item["kind"], item["size"] = fname, kind_of(fname, body[:16]), len(body)
         else:
             item.setdefault("kind", "text")
         if not hit:

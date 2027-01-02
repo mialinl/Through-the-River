@@ -213,6 +213,7 @@ def river_shelf_item(id: int):
     item = next((i for i in shelf.load(p) if i.get("id") == id), None)
     if not item:
         return f"柜子里没有 #{id}。"
+    item = shelf.refresh_kind(p, item)
     head = f"#{item['id']} {item['title']}（{shelf.SECTIONS.get(item.get('section'), '?')}"
     if item.get("section") == "branches":
         head += f" · {item.get('place') or '未定'}"

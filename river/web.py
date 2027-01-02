@@ -243,7 +243,7 @@ def make_handler(app: App, port: int):
                 elif url.path == "/api/search":
                     self._json(app.search(q))
                 elif url.path == "/api/shelf":
-                    self._json({"items": shelf.listing(app.paths, q.get("section", "")), "sections": shelf.SECTIONS,
+                    self._json({"items": [shelf.refresh_kind(app.paths, i) for i in shelf.listing(app.paths, q.get("section", ""))], "sections": shelf.SECTIONS,
                                 "places": shelf.PLACES})
                 elif url.path.startswith("/shelf/"):  # 柜子里的图、视频、网页本身
                     f = shelf.file_path(app.paths, unquote(url.path[len("/shelf/"):]))
