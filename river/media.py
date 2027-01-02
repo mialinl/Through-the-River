@@ -86,3 +86,17 @@ def _pos(i: int) -> str:
     x = "0" if col == 0 else "+".join(["w0"] * col)
     y = "0" if row == 0 else "+".join(["h0"] * row)
     return f"{x}_{y}"
+
+
+def svg_png(path: Path, cache: Path) -> Optional[Path]:
+    """SVG 画成一张 PNG（要 rsvg-convert）；画过的直接用"""
+    if not shutil.which("rsvg-convert"):
+        return None
+    cache.mkdir(parents=True, exist_ok=True)
+    out = cache / f"{path.name}.{int(path.stat().st_mtime)}.png"
+    if not out.exists():
+        r = subprocess.run(["rsvg-convert", "-w", "1000", "-o", str(out), str(path)], capture_output=True, timeout=60)
+        if r.returncode != 0:
+            out.unlink(missing_ok=True)
+            return None
+    return out

@@ -227,6 +227,12 @@ def river_shelf_item(id: int):
     if k in ("html", "text"):
         body = f.read_text(encoding="utf-8", errors="replace")
         return head + f"\n\n——{'网页原文' if k == 'html' else '原文'}——\n" + (body[:12000] + ("\n……（太长，截掉了）" if len(body) > 12000 else ""))
+    if k == "image" and (f.suffix.lower() == ".svg" or f.read_bytes()[:64].lstrip().lower().startswith((b"<svg", b"<?xml"))):
+        from . import media
+        png = media.svg_png(f, shelf.root(p) / "cache")
+        if png:
+            return [head + "\n（SVG，可能是会动的小动画，这里给你的是画成图的一帧）", Image(data=png.read_bytes(), format="png")]
+        return head + "\n（这是 SVG，河这边还没法把它画成图，装上 librsvg 就能看）"
     if k == "image":
         if f.stat().st_size > 4 * 1024 * 1024:
             return head + "\n（图太大了，超过 4MB，没法直接给你看）"

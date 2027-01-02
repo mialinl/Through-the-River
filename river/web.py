@@ -251,6 +251,9 @@ def make_handler(app: App, port: int):
                         return self._json({"error": "没有这个文件"}, 404)
                     import mimetypes
                     ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                    if ctype == "application/octet-stream":  # 没扩展名的：看开头认一下
+                        head = f.read_bytes()[:64].lstrip().lower()
+                        ctype = "image/svg+xml" if head.startswith((b"<svg", b"<?xml")) else "video/mp4" if head[4:8] == b"ftyp" else ctype
                     if ctype.startswith("text/"):
                         ctype += "; charset=utf-8"
                     body = f.read_bytes()

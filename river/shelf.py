@@ -24,7 +24,7 @@ from . import store
 
 SECTIONS = {"works": "路路的作品", "branches": "树枝仓库", "album": "路路的相册"}
 PLACES = ["库房", "门口", "草地", "未定"]  # 树枝放哪
-KINDS = {".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".heic": "image",
+KINDS = {".svg": "image", ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".heic": "image",
          ".mp4": "video", ".mov": "video", ".webm": "video", ".m4v": "video",
          ".mp3": "audio", ".wav": "audio", ".m4a": "audio",
          ".html": "html", ".htm": "html", ".txt": "text", ".md": "text"}
@@ -92,14 +92,18 @@ def sniff(head: bytes) -> Optional[str]:
         return "image"
     if h[:4] == b"RIFF" and h[8:12] == b"WAVE" or h[:3] == b"ID3" or h[:2] == b"\xff\xfb":
         return "audio"
-    if h.lstrip()[:1] == b"<":
+    t = h.lstrip().lower()
+    if t.startswith(b"<svg") or t.startswith(b"<?xml"):
+        return "image"  # SVG（我画的小动画）
+    if t[:1] == b"<":
         return "html"
     return None
 
 
 def refresh_kind(paths: store.Paths, item: dict) -> dict:
     """以前按扩展名认成“文件”的，打开时重新看一眼内容"""
-    if item.get("kind") == "file" and item.get("file"):
+    guessed = item.get("kind") == "file" or (item.get("kind") == "html" and not str(item.get("file", "")).lower().endswith((".html", ".htm")))
+    if guessed and item.get("file"):
         f = files_dir(paths) / item["file"]
         if f.is_file():
             with f.open("rb") as fh:
