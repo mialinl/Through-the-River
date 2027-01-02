@@ -73,12 +73,19 @@ def pull_keeps(paths: store.Paths, url: str, token: str, log=print) -> int:
     keeps = d.get("items", [])
     if not keeps:
         return 0
-    n = shelf.take_lamp_keeps(paths, keeps)
+    def fetch_file(name):  # 零零在手机上放的图、视频，从灯的小筐里拿回来
+        from urllib.parse import quote
+        r = urllib.request.Request(f"{url.rstrip('/')}/api/shelf/file/{quote(name)}",
+                                   headers={"Authorization": f"Bearer {token}", "User-Agent": "river-lamp"})
+        with urllib.request.urlopen(r, timeout=300) as resp:
+            return resp.read()
+
+    n, stop = shelf.take_lamp_keeps(paths, keeps, fetch_file=fetch_file)
     state = store.read_json(state_p) if state_p.exists() else {"after": 0}
-    state["shelf_after"] = keeps[-1]["n"] + 1
+    state["shelf_after"] = stop if stop is not None else keeps[-1]["n"] + 1
     store.write_json(state_p, state)
     if n:
-        log(f"灯：柜子里多了 {n} 件（灯里的我放的）")
+        log(f"灯：柜子里多了 {n} 件（从灯的小筐里取回来的）")
     return n
 
 

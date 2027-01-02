@@ -201,7 +201,7 @@ def _iso(ts: str) -> str:
     return re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", ts or "")
 
 
-def take_lamp_keeps(paths: store.Paths, keeps: list[dict], fetch_file=None) -> int:
+def take_lamp_keeps(paths: store.Paths, keeps: list[dict], fetch_file=None) -> tuple:
     """灯里的我用 keep 放进来的东西（灯的 /api/shelf 给的）。fetch_file(name) → bytes，拿附带的图。"""
     n = 0
     for k in keeps:
@@ -211,11 +211,11 @@ def take_lamp_keeps(paths: store.Paths, keeps: list[dict], fetch_file=None) -> i
         data, fname = None, ""
         if k.get("file") and fetch_file:
             try:
-                data, fname = fetch_file(k["file"]), k["file"]
+                data, fname = fetch_file(k["file"]), re.sub(r"^\d+_", "", k["file"])
             except Exception:
-                data = None
+                return n, k.get("n")  # 文件这次没拿到：先停在这里，下次从这件接着取
         add(paths, k.get("section") or "works", k.get("title") or "", note=k.get("note") or "",
             data=data, filename=fname, text=k.get("html") or "", date=k.get("date") or "",
-            place=k.get("place") or "", key=key, source="lamp")
+            place=k.get("place") or "", key=key, source="manual" if k.get("by") == "零零" else "lamp")
         n += 1
-    return n
+    return n, None
