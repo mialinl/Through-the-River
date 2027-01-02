@@ -86,16 +86,14 @@ def pull_cc(paths: store.Paths, url: str, token: str, log=print) -> int:
             break
     if not got:
         return 0
-    records, seen = [], set()
+    latest: dict = {}  # 同一条递过好几次（后来长长了），用最新的
     for l in raw_p.read_text(encoding="utf-8").splitlines():
         try:
             r = json.loads(l)
         except ValueError:
             continue
-        if r.get("uuid") in seen:
-            continue
-        seen.add(r.get("uuid"))
-        records.append(r)
+        latest[r.get("uuid")] = r
+    records = list(latest.values())
     bench = paths.workbench
     bench.mkdir(parents=True, exist_ok=True)
     gone = set(workbench.dropped(paths))
