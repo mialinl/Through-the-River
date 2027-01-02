@@ -207,7 +207,7 @@ def river_shelf(section: str = "", query: str = "", place: str = "") -> str:
 
 
 def river_shelf_item(id: int):
-    """看柜子里的一件：标题、说明全文；小网页和文字给原文，图直接给你看（视频和录音只有说明）。"""
+    """看柜子里的一件：标题、说明全文；小网页和文字给原文，图直接给你看；视频切成一张九格总览 + 三张大图；录音给时长。"""
     from mcp.server.fastmcp import Image
     p = _paths()
     item = next((i for i in shelf.load(p) if i.get("id") == id), None)
@@ -233,7 +233,20 @@ def river_shelf_item(id: int):
         if not fmt:
             return head + f"\n（{f.suffix} 格式的图我这边看不了）"
         return [head, Image(data=f.read_bytes(), format=fmt)]
-    return head + f"\n（这是{'视频' if k == 'video' else '录音' if k == 'audio' else '文件'}，我这边只能看说明）"
+    from . import media
+    if k == "video":
+        pv = media.video_preview(f, shelf.root(p) / "cache")
+        if pv.get("sheet"):
+            out = [head + f"\n\n视频，{media.hms(pv['duration'])}。先是一张总览（九格，左上角是时间点），再是 1/4、1/2、3/4 处的三张大图：",
+                   Image(data=pv["sheet"].read_bytes(), format="jpeg")]
+            for at, key in pv["keys"]:
+                out.append(Image(data=key.read_bytes(), format="jpeg"))
+            return out
+        return head + "\n（这是视频，河这边还切不了帧（没装 ffmpeg），我只能看说明）"
+    if k == "audio":
+        d = media.duration(f) if media.ready() else None
+        return head + (f"\n（录音，{media.hms(d)}。我听不到，只能看说明）" if d else "\n（这是录音，我只能看说明）")
+    return head + "\n（这是文件，我这边只能看说明）"
 
 
 TOOLS = [river_windows, river_search, river_read, river_tail, river_shelf, river_shelf_item]

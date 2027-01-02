@@ -6,6 +6,10 @@ FROM ${BASE_IMAGE}
 
 WORKDIR /river
 
+# 切视频给路路看（柜子里的视频抽帧）。装不上也不耽误河别的功能，只是视频只能看说明
+RUN (apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+     && rm -rf /var/lib/apt/lists/*) || echo "ffmpeg 没装上，柜子里的视频先只能看说明"
+
 # 国内网络拉 PyPI 慢或断的话：docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 ARG PIP_INDEX_URL=""
 COPY requirements.txt ./
