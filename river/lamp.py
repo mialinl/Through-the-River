@@ -199,6 +199,11 @@ def pull(paths: store.Paths, url: str, token: str, log=print, rebuild: bool = Fa
         pull_keeps(paths, url, token, log=log)
     except Exception as e:
         log(f"灯：柜子这次没取到（{e}）")
+    try:
+        from . import cc
+        cc.pull_cc(paths, url, token, log=log)
+    except Exception as e:
+        log(f"CC：这次没取到（{e}）")
     if not got and not (rebuild and raw_p.exists()):
         return 0
 
